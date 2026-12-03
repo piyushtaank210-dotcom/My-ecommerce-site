@@ -45,7 +45,7 @@ export default async function AdminInventoryPage({
 }: {
   searchParams: Promise<SP>;
 }) {
-  const user = await requirePermission("inventory.view");
+  const user = await requirePermission("inventory.view", "/admin/inventory");
   const canManage = can(user.role, "inventory.manage");
   const sp = await searchParams;
 

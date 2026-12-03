@@ -30,7 +30,7 @@ export default async function AdminInventoryHistoryPage({
 }: {
   searchParams: Promise<SP>;
 }) {
-  await requirePermission("inventory.view");
+  await requirePermission("inventory.view", "/admin/inventory/history");
   const sp = await searchParams;
 
   const q = one(sp.q).trim();

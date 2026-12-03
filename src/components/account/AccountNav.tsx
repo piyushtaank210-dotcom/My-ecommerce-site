@@ -9,12 +9,20 @@ import {
   MapPin,
   UserRound,
   Bell,
+  MessageSquare,
 } from "lucide-react";
 
 export type AccountNavItem = {
   href: string;
   label: string;
-  icon: "overview" | "orders" | "returns" | "addresses" | "profile" | "notifications";
+  icon:
+    | "overview"
+    | "orders"
+    | "returns"
+    | "addresses"
+    | "profile"
+    | "notifications"
+    | "enquiries";
 };
 
 const ICONS = {
@@ -24,12 +32,14 @@ const ICONS = {
   addresses: MapPin,
   profile: UserRound,
   notifications: Bell,
+  enquiries: MessageSquare,
 };
 
 export const ACCOUNT_NAV: AccountNavItem[] = [
   { href: "/account", label: "Overview", icon: "overview" },
   { href: "/account/orders", label: "Orders", icon: "orders" },
   { href: "/account/returns", label: "Returns", icon: "returns" },
+  { href: "/account/enquiries", label: "Enquiries", icon: "enquiries" },
   { href: "/account/notifications", label: "Notifications", icon: "notifications" },
   { href: "/account/addresses", label: "Addresses", icon: "addresses" },
   { href: "/account/profile", label: "Profile", icon: "profile" },

@@ -2,6 +2,7 @@ import { fail, json } from "@/lib/api";
 import { applyOrderStatus, getOrder } from "@/lib/orders";
 import { pendingOrderIsOurs } from "@/lib/pending-order";
 import { readSessionId } from "@/lib/session";
+import { getCurrentUser } from "@/lib/auth";
 
 /**
  * POST /api/cancel-pending-order — put away an order that was not paid for.
@@ -33,12 +34,26 @@ export async function POST(request: Request) {
   if (!orderId) return fail("Which order?", 400);
 
   const sessionId = await readSessionId();
-  if (!sessionId || !pendingOrderIsOurs({ orderId, sessionId, token })) {
+  // The order has to belong to the account that made it, and the token
+  // has to have been made for that account in this browser.
+  //
+  // The browser on its own is not enough: a browser is often shared,
+  // and the session cookie belongs to the machine rather than to the
+  // person in front of it. The account is what says whose order it is.
+  const user = await getCurrentUser();
+  if (
+    !sessionId ||
+    !user ||
+    !pendingOrderIsOurs({ orderId, sessionId, userId: user.id, token })
+  ) {
     return fail("That order cannot be cancelled from here.", 403);
   }
 
   const order = await getOrder(orderId);
   if (!order) return fail("That order no longer exists.", 404);
+  if (order.user_id !== null && order.user_id !== user.id) {
+    return fail("That order cannot be cancelled from here.", 403);
+  }
   if (order.payment_reference) {
     return fail("This order has been paid for, so it cannot be cancelled here.", 409);
   }

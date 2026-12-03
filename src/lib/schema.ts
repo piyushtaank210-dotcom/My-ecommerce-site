@@ -226,6 +226,8 @@ CREATE TABLE IF NOT EXISTS notifications (
   return_id   TEXT REFERENCES return_requests(id) ON DELETE CASCADE,
   -- The order the message is about, when it is about an order.
   order_id    TEXT REFERENCES orders(id) ON DELETE CASCADE,
+  -- The enquiry the message is about, when it is about an enquiry.
+  enquiry_id  INTEGER REFERENCES contact_messages(id) ON DELETE CASCADE,
   -- 'in_app' or 'email'.
   channel     TEXT NOT NULL DEFAULT 'in_app',
   -- What the message is about: 'submitted', 'under_review',
@@ -942,6 +944,10 @@ CREATE TABLE IF NOT EXISTS contact_messages (
   status     TEXT NOT NULL DEFAULT 'new',
   handled_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   handled_at TEXT,
+  -- The account the enquiry came from, when the customer was signed in
+  -- when they wrote it. An enquiry made without signing in has none,
+  -- and is found by the address on it instead.
+  user_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
   -- What became of the notification the shop was sent about this
   -- enquiry: 'sent', 'not_configured' or 'failed'. The enquiry is
   -- saved whatever happens to the email, so a message that could not
@@ -1127,6 +1133,9 @@ CREATE TABLE IF NOT EXISTS return_events (
   actor_id   INTEGER REFERENCES users(id) ON DELETE SET NULL,
   actor_name TEXT,
   note       TEXT,
+  -- Whether the customer may read this event. Most of them are shared;
+  -- a note the back office writes for itself is not.
+  visibility TEXT NOT NULL DEFAULT 'shared',
   created_at TEXT NOT NULL ${now}
 );
 

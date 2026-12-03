@@ -14,6 +14,14 @@ import {
 } from "lucide-react";
 import { getAdminStats } from "@/lib/admin";
 import { getReturnsOverview } from "@/lib/returns-records";
+import {
+  getAdminNotifications,
+  getUnreadAdminNotificationCount,
+} from "@/lib/notifications";
+import {
+  markAllAdminMessagesReadAction,
+  markAdminMessageReadAction,
+} from "@/lib/notification-actions";
 import { requirePermission } from "@/lib/guard";
 import { money, formatDate } from "@/lib/format";
 import { ORDER_STATUS_LABEL, type OrderStatus } from "@/lib/orders";
@@ -30,9 +38,11 @@ export const metadata = { title: "Overview" };
  * catalogue and the queue — with links into each of them.
  */
 export default async function AdminDashboardPage() {
-  await requirePermission("dashboard.view");
+  await requirePermission("dashboard.view", "/admin");
   const stats = (await getAdminStats());
   const returnStats = (await getReturnsOverview());
+  const adminMessages = await getAdminNotifications(8);
+  const adminUnread = await getUnreadAdminNotificationCount();
 
   const pendingReturns = returnStats.newRequests + returnStats.pendingReview;
   const maxStatus = Math.max(...stats.byStatus.map((x) => x.count), 1);
@@ -313,6 +323,87 @@ export default async function AdminDashboardPage() {
                         · low at {p.threshold}
                       </span>
                     </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Panel>
+
+          {/* The shop's own messages — the things it needs to act on. */}
+          <Panel
+            title="Waiting on the shop"
+            description={
+              adminUnread > 0
+                ? `${adminUnread} message${adminUnread === 1 ? "" : "s"} you have not read yet.`
+                : "Nothing is waiting on you."
+            }
+            actions={
+              adminUnread > 0 ? (
+                <form action={markAllAdminMessagesReadAction}>
+                  <button type="submit" className="admin-links">
+                    Mark all as read
+                  </button>
+                </form>
+              ) : null
+            }
+          >
+            {adminMessages.length === 0 ? (
+              <p className="text-[13.5px] text-gray-500">
+                Nothing is waiting on the shop at the moment.
+              </p>
+            ) : (
+              <ul className="space-y-3">
+                {adminMessages.map((m) => (
+                  <li
+                    key={m.id}
+                    className="flex min-w-0 items-start justify-between gap-3"
+                  >
+                    <span className="min-w-0">
+                      <span className="admin-cell-title">
+                        {m.title}
+                      </span>
+                      <span className="admin-cell-sub line-clamp-2">
+                        {m.body}
+                      </span>
+                      <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11.5px] text-gray-400">
+                        <span>{formatDate(m.created_at)}</span>
+                        {m.return_id && (
+                          <Link
+                            href={`/admin/returns/${m.return_id}`}
+                            className="font-semibold text-brand hover:underline"
+                          >
+                            Open the request
+                          </Link>
+                        )}
+                        {m.order_id && !m.return_id && (
+                          <Link
+                            href={`/admin/orders/${m.order_id}`}
+                            className="font-semibold text-brand hover:underline"
+                          >
+                            Open the order
+                          </Link>
+                        )}
+                        {m.enquiry_id !== null && (
+                          <Link
+                            href="/admin/messages"
+                            className="font-semibold text-brand hover:underline"
+                          >
+                            Open the enquiry
+                          </Link>
+                        )}
+                      </span>
+                    </span>
+                    {m.status === "unread" && (
+                      <form action={markAdminMessageReadAction} className="shrink-0">
+                        <input type="hidden" name="id" value={m.id} />
+                        <button
+                          type="submit"
+                          className="text-[12px] font-semibold text-brand hover:underline"
+                        >
+                          Mark as read
+                        </button>
+                      </form>
+                    )}
                   </li>
                 ))}
               </ul>

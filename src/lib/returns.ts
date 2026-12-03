@@ -402,6 +402,9 @@ async function mapReturnRow(r: Row): Promise<ReturnRequest> {
     actor_id: ev.actor_id === null ? null : num(ev.actor_id),
     actor_name: strOrNull(ev.actor_name),
     note: strOrNull(ev.note),
+    // An event written before the column arrived is shared, because
+    // everything that was on file was on the customer's timeline.
+    visibility: str(ev.visibility) === "internal" ? "internal" : "shared",
     created_at: str(ev.created_at),
   }));
 
@@ -791,7 +794,12 @@ export async function createReturnRequest(input: CreateReturnInput): Promise<str
       input.reason,
       input.customerNotes || null,
       refundEst,
-      input.type === "return" ? "pending" : "none",
+      // No refund has been raised yet. The refund is raised by the back
+      // office, and only then does this become "pending". It used to be
+      // written as "pending" for a return straight away, which made the
+      // back office read it as a refund that had already been raised —
+      // and refuse to raise one.
+      "not_initiated",
       input.serialNumber || null,
       input.sealedState || null,
       input.missingAccessories || null,
@@ -944,7 +952,17 @@ export async function cancelReturnRequest(
 export async function approveReturnRequest(
   id: string,
   staffUser: { id: number; name: string },
-  adminNotes?: string
+  adminNotes?: string,
+  options: {
+    /**
+     * Whether the note is for the customer to read.
+     *
+     * The note is always kept on the request itself, which is the
+     * back office's record. This only decides whether it also appears
+     * on the customer's own timeline.
+     */
+    shareNotesWithCustomer?: boolean;
+  } = {}
 ): Promise<{ ok: boolean; message: string }> {
   const db = getDb();
 
@@ -1011,10 +1029,16 @@ export async function approveReturnRequest(
     )
     .run(nextStatus, adminNotes || null, id);
 
+  // The note is written on the request itself either way — that is the
+  // back office's record of it. Whether it also appears on the
+  // customer's own timeline is the shop's choice, and it is made
+  // explicitly rather than guessed at.
+  const shareWithCustomer = options.shareNotesWithCustomer === true;
+
   await db
     .prepare(
-      `INSERT INTO return_events (return_id, status, from_status, to_status, actor_type, actor_id, actor_name, note)
-       VALUES (?, ?, ?, ?, 'staff', ?, ?, ?)`
+      `INSERT INTO return_events (return_id, status, from_status, to_status, actor_type, actor_id, actor_name, note, visibility)
+       VALUES (?, ?, ?, ?, 'staff', ?, ?, ?, ?)`
     )
     .run(
       id,
@@ -1023,7 +1047,8 @@ export async function approveReturnRequest(
       nextStatus,
       staffUser.id,
       staffUser.name,
-      adminNotes ? `Approved: ${adminNotes}` : "Return request approved by staff."
+      adminNotes ? `Approved: ${adminNotes}` : "Return request approved by staff.",
+      shareWithCustomer || !adminNotes ? "shared" : "internal"
     );
 
   await recordAdminAction({
@@ -1497,9 +1522,11 @@ export async function initiateRefund(
   if (req.status === "resolved" || req.status === "completed" || req.status === "rejected") {
     return { ok: false, message: `Request is already '${req.status}'.` };
   }
-  if (str(req.refund_status) === "pending") {
-    return { ok: false, message: "The refund has already been raised." };
-  }
+  // Whether a refund is already on its way is settled by the refund
+  // records themselves — there must only ever be one live refund on a
+  // request — and not by the word this column happens to hold. A request
+  // whose refund is in flight is refused below, with the reference of the
+  // refund that is already running.
   if (!refund.amount || refund.amount <= 0) {
     return { ok: false, message: "Enter the amount to refund." };
   }
@@ -1544,7 +1571,7 @@ export async function confirmRefundPaid(
     .get(id)) as Row | undefined;
 
   if (!req) return { ok: false, message: "Request not found." };
-  if (str(req.refund_status) === "processed") {
+  if (str(req.refund_status) === "completed") {
     return { ok: false, message: "The refund has already been confirmed as paid." };
   }
   if (str(req.refund_status) !== "pending") {
@@ -1553,10 +1580,14 @@ export async function confirmRefundPaid(
 
   // The refund record — the one that says what was owed, who approved
   // it and when the money actually moved.
+  //
+  // A refund that has been raised is "pending" until the money is on its
+  // way, and "processing" once the provider has it. Those are the two
+  // states a refund can be confirmed from.
   const refundRow = (await db
     .prepare(
       `SELECT id FROM return_refunds
-        WHERE return_id = ? AND status IN ('approved', 'processing')
+        WHERE return_id = ? AND status IN ('pending', 'processing', 'approved')
         ORDER BY created_at DESC
         LIMIT 1`
     )
@@ -1584,7 +1615,7 @@ export async function confirmRefundPaid(
     .prepare(
       `UPDATE return_requests
        SET status = 'refund_completed',
-           refund_status = 'processed',
+           refund_status = 'completed',
            refund_reference = ?,
            refund_processed_at = ?,
            updated_at = ?
@@ -2380,6 +2411,10 @@ export async function setReplacementDelivery(
 
 /**
  * Admin appends an internal note to a return request.
+ *
+ * The note is for the back office. It is marked internal, so that it is
+ * never shown to the customer — on their request page, in their
+ * history, or through any of the customer's own routes.
  */
 export async function addInternalNote(
   id: string,
@@ -2391,9 +2426,25 @@ export async function addInternalNote(
   if (!text) return { ok: false, message: "Enter a note." };
 
   (await db.prepare(
-    `INSERT INTO return_events (return_id, status, actor_type, actor_id, actor_name, note)
-     VALUES (?, (SELECT status FROM return_requests WHERE id = ?), 'staff', ?, ?, ?)`
+    `INSERT INTO return_events
+       (return_id, status, actor_type, actor_id, actor_name, note, visibility)
+     VALUES (?, (SELECT status FROM return_requests WHERE id = ?), 'staff', ?, ?, ?, 'internal')`
   ).run(id, id, staffUser.id, staffUser.name, `Staff Note: ${text}`));
 
   return { ok: true, message: "Note added to event log." };
+}
+
+/**
+ * The events on a request's timeline that the customer may read.
+ *
+ * The back office writes some notes for itself — a warehouse remark, a
+ * phone call, an internal update. Those are marked internal, and this
+ * is where they are taken out. Every customer-facing read goes through
+ * here, so that a note cannot leak by being added to one route and
+ * forgotten in another.
+ */
+export function customerVisibleEvents<T extends { visibility?: string }>(
+  events: T[]
+): T[] {
+  return events.filter((ev) => ev.visibility !== "internal");
 }

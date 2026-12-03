@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, AlertCircle, RotateCcw } from "lucide-react";
 import { getOrder } from "@/lib/orders";
 import { getCurrentUser } from "@/lib/auth";
@@ -32,14 +32,25 @@ export default async function OrderReturnRequestPage({
   const order = (await getOrder(id));
   if (!order) notFound();
 
+  // A claim is made by an account. The shop asks for a sign-in before
+  // the checkout, so every order it makes has an owner, and only that
+  // owner may claim against it. An order that belongs to no account is
+  // claimed by whoever's address it carries.
   const user = await getCurrentUser();
-  if (
-    user &&
-    order.user_id !== null &&
-    order.user_id !== user.id &&
-    !isStaff(user.role)
-  ) {
-    notFound();
+  if (!user) {
+    redirect(`/login?next=${encodeURIComponent(`/order/${id}/return`)}`);
+  }
+  if (!isStaff(user.role)) {
+    if (order.user_id !== null && order.user_id !== user.id) {
+      notFound();
+    }
+    if (order.user_id === null) {
+      const onTheOrder = order.email.trim().toLowerCase();
+      const onTheAccount = user.email.trim().toLowerCase();
+      if (!onTheOrder || onTheOrder !== onTheAccount) {
+        notFound();
+      }
+    }
   }
 
   const eligibility = (await getOrderReturnEligibility(order));

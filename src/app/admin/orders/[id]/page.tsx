@@ -44,8 +44,8 @@ export default async function AdminOrderDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const user = await requirePermission("orders.view");
   const { id } = await params;
+  const user = await requirePermission("orders.view", `/admin/orders/${id}`);
   const order = await getOrder(id);
   if (!order) notFound();
 

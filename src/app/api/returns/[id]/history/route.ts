@@ -1,4 +1,5 @@
 import { fail, json, requireApiUser } from "@/lib/api";
+import { customerVisibleEvents } from "@/lib/returns";
 import { maySeeReturn } from "@/lib/return-access";
 
 /**
@@ -20,7 +21,9 @@ export async function GET(
 
   return json({
     returnId: ret.id,
-    history: ret.events.map((ev) => ({
+    // The notes the back office writes for itself are not part of the
+    // customer's history and are not in it.
+    history: customerVisibleEvents(ret.events).map((ev) => ({
       id: ev.id,
       status: ev.status,
       from_status: ev.from_status,

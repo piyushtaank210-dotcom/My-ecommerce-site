@@ -4,6 +4,7 @@ import { listProductGallery } from "@/lib/admin";
 import { listBrands, listCategories } from "@/lib/taxonomy-admin";
 import { requirePermission } from "@/lib/guard";
 import { ProductEditor } from "@/components/admin/ProductEditor";
+import { prepareRichText } from "@/lib/rich-text";
 import { getReturnsEnabled, getReturnWindowDays } from "@/lib/settings";
 
 export const metadata = { title: "Edit product" };
@@ -21,8 +22,8 @@ export default async function AdminProductEditPage({
 }: {
   params: Promise<{ slug: string }>;
 }) {
-  const user = await requirePermission("catalog.manage");
   const { slug } = await params;
+  const user = await requirePermission("catalog.manage", `/admin/products/${slug}`);
 
   const isNew = slug === "new";
   const product = isNew ? null : (await getProduct(slug));
@@ -63,7 +64,11 @@ export default async function AdminProductEditPage({
               model_number: product.model_number ?? "",
               condition: product.condition,
               short_desc: product.short_desc ?? "",
-              description: product.description ?? "",
+              // The editor puts this into the page as markup, so it is
+              // filtered first — exactly as it would be if it were being
+              // written back. A description saved before the filter was
+              // put in place is cleaned the first time it is opened.
+              description: prepareRichText(product.description) ?? "",
               price: product.price,
               mrp: product.mrp,
               sale_price: product.sale_price,

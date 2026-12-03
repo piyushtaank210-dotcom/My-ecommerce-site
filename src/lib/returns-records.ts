@@ -280,7 +280,9 @@ export async function calculateRefund(
     .prepare(
       `SELECT ri.order_item_id, ri.product_slug, ri.name, ri.quantity,
               ri.price AS recorded_price,
-              oi.price AS order_price
+              oi.price AS order_price,
+              oi.quantity AS order_quantity,
+              oi.order_id AS line_order_id
          FROM return_items ri
          LEFT JOIN order_items oi ON oi.id = ri.order_item_id
         WHERE ri.return_id = ?
@@ -293,6 +295,8 @@ export async function calculateRefund(
     quantity: number;
     recorded_price: number;
     order_price: number | null;
+    order_quantity: number | null;
+    line_order_id: string | null;
   }[];
 
   const lines: RefundCalculation["lines"] = [];
@@ -300,13 +304,42 @@ export async function calculateRefund(
   let quantity = 0;
 
   for (const item of items) {
+    // A line that belongs to another order is not part of this claim. It
+    // is worth nothing here, and it is not counted as returned.
+    const belongsToAnotherOrder =
+      item.line_order_id !== null &&
+      item.line_order_id !== undefined &&
+      item.line_order_id !== request.order_id;
+
+    if (belongsToAnotherOrder) {
+      lines.push({
+        orderItemId: item.order_item_id,
+        productSlug: item.product_slug,
+        name: str(item.name),
+        unitPrice: 0,
+        quantity: 0,
+        lineAmount: 0,
+      });
+      continue;
+    }
+
     // The price the customer paid wins. The price recorded on the
     // request is the fallback for an order line that has since gone.
     const unitPrice =
       item.order_price !== null && item.order_price !== undefined
         ? num(item.order_price)
         : num(item.recorded_price);
-    const qty = num(item.quantity);
+
+    // The quantity is what was ordered. A claim that asks for more than
+    // was bought is capped at what was bought — the refund is a refund of
+    // what the customer paid, and never more.
+    const ordered =
+      item.order_quantity === null || item.order_quantity === undefined
+        ? null
+        : num(item.order_quantity);
+    const asked = num(item.quantity);
+    const qty = ordered === null ? asked : Math.max(0, Math.min(asked, ordered));
+
     const lineAmount = unitPrice * qty;
 
     amount += lineAmount;
@@ -460,6 +493,25 @@ export async function createRefundRecord(input: {
         input.amount,
         input.notes ??
           `Refund raised for ${input.amount}.`
+      );
+
+    // The request keeps a summary of the refund, so that a list can be
+    // drawn without a join. A refund that has now been raised is on its
+    // way, and the customer is told so on their own page.
+    await tx
+      .prepare(
+        `UPDATE return_requests
+            SET refund_status = 'pending',
+                refund_amount = ?,
+                refund_method = ?,
+                updated_at = ?
+          WHERE id = ?`
+      )
+      .run(
+        input.amount,
+        input.paymentMethod ?? calculation.originalPaymentMethod ?? null,
+        new Date().toISOString(),
+        input.returnId
       );
   });
 

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { fail, json, requireApiUser } from "@/lib/api";
-import { getReturnRequest } from "@/lib/returns";
+import { getReturnRequest, customerVisibleEvents } from "@/lib/returns";
 import { evidenceMayBeAdded } from "@/lib/returns-records";
 import { claimUploads } from "@/lib/return-uploads";
 import { addReturnEvidence } from "@/lib/returns-records";
@@ -47,7 +47,7 @@ export async function GET(
         version: im.version,
         url: `/api/returns/${ret.id}/evidence/${im.id}`,
       })),
-      history: ret.events.map((ev) => ({
+      history: customerVisibleEvents(ret.events).map((ev) => ({
         status: ev.status,
         note: ev.note,
         actor_type: ev.actor_type,

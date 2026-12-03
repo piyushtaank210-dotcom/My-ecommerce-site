@@ -26,7 +26,7 @@ export default async function AdminUsersPage({
 }: {
   searchParams: Promise<SP>;
 }) {
-  const viewer = await requirePermission("customers.view");
+  const viewer = await requirePermission("customers.view", "/admin/users");
   const sp = await searchParams;
   const canManage = can(viewer.role, "users.manage");
 

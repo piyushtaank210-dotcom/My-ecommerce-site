@@ -36,6 +36,63 @@ const RAZORPAY_SCRIPT = "https://checkout.razorpay.com/v1/checkout.js";
 /** The colour the gateway's window is shown in. */
 const BRAND = "#0071c5";
 
+/**
+ * Where the id of the checkout attempt is kept.
+ *
+ * It is kept in the tab's own storage, so that it survives a reload of
+ * the checkout page but does not follow the customer to another tab or
+ * another browser.
+ */
+const ATTEMPT_KEY = "consoleseller.checkout.attempt";
+
+/**
+ * A fresh id for a checkout attempt.
+ */
+function newAttemptId(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+    return crypto.randomUUID();
+  }
+  return `attempt-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+/**
+ * The id of this checkout attempt, or a fresh one.
+ *
+ * The id is read from the tab's storage, so that a reload of the page
+ * is the same attempt rather than a second one. It is written back
+ * straight away, so that the next request — and the next reload — carry
+ * the same id.
+ */
+function readAttemptId(): string {
+  if (typeof window === "undefined") return newAttemptId();
+  try {
+    const existing = window.sessionStorage.getItem(ATTEMPT_KEY);
+    if (existing) return existing;
+    const fresh = newAttemptId();
+    window.sessionStorage.setItem(ATTEMPT_KEY, fresh);
+    return fresh;
+  } catch {
+    // A browser that will not keep storage simply gets a fresh id each
+    // time, which is what it did before.
+    return newAttemptId();
+  }
+}
+
+/**
+ * Forgets the id of this checkout attempt.
+ *
+ * It is called when the attempt has come to an end — the order is paid
+ * for, or it has been put away. The next attempt is a new one.
+ */
+function forgetAttemptId(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.removeItem(ATTEMPT_KEY);
+  } catch {
+    /* Nothing to do — the id is forgotten when the tab closes anyway. */
+  }
+}
+
 /** The shop's name, as the gateway shows it. */
 const STORE_NAME = process.env.NEXT_PUBLIC_STORE_NAME || "ConsoleSeller";
 
@@ -108,16 +165,18 @@ export function CheckoutForm({
   const paid = useRef(false);
   // The id of this attempt at paying.
   //
-  // It is made once, when the page loads, and sent with every request
-  // to start an order. The shop turns it into the key that makes a
-  // repeated attempt the same attempt: a customer who taps "Pay now"
-  // twice, or whose browser retries after the network wobbles, gets one
-  // order to pay against rather than two and two chances to be charged.
-  const attemptId = useRef<string>(
-    typeof crypto !== "undefined" && "randomUUID" in crypto
-      ? crypto.randomUUID()
-      : `attempt-${Date.now()}-${Math.random().toString(36).slice(2)}`
-  );
+  // It is sent with every request to start an order. The shop turns it
+  // into the key that makes a repeated attempt the same attempt: a
+  // customer who taps "Pay now" twice, or whose browser retries after
+  // the network wobbles, gets one order to pay against rather than two
+  // and two chances to be charged.
+  //
+  // It is kept in the browser's storage for the tab rather than in the
+  // component, so that it survives a reload. A page reload used to mint
+  // a fresh id, which made the second load a different attempt: the
+  // customer got a second order for the same basket, and the stock was
+  // taken off the shelf twice.
+  const attemptId = useRef<string>(readAttemptId());
 
   const preferred =
     savedAddresses.find((a) => a.is_default) ?? savedAddresses[0] ?? null;
@@ -484,6 +543,9 @@ export function CheckoutForm({
 
     // Money taken at the door — the order is in.
     if (body.mode === "cod") {
+      // The order is placed, so this attempt is over. The next one
+      // starts fresh.
+      forgetAttemptId();
       router.push(`/order/${body.order_id}`);
       return;
     }
@@ -556,6 +618,9 @@ export function CheckoutForm({
     order: GatewayOrder
   ) {
     paid.current = true;
+    // The money is on its way; the order is not going to be started
+    // again, so this attempt is over.
+    forgetAttemptId();
 
     let verified: Response;
     try {
@@ -610,6 +675,10 @@ export function CheckoutForm({
       reason ??
         "The payment was not completed, so no order has been placed. Your basket is untouched — you can try again."
     );
+
+    // The order this attempt made has been put away, so the next try is
+    // a new attempt and not this one all over again.
+    forgetAttemptId();
 
     try {
       await fetch("/api/cancel-pending-order", {

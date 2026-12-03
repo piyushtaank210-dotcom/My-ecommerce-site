@@ -52,7 +52,7 @@ export default async function AdminProductsPage({
 }: {
   searchParams: Promise<SP>;
 }) {
-  const user = await requirePermission("catalog.view");
+  const user = await requirePermission("catalog.view", "/admin/products");
   const sp = await searchParams;
   const canManage = can(user.role, "catalog.manage");
   const isAdmin = user.role === "admin";

@@ -13,12 +13,21 @@
  * tracking pixel is not on the list, and a tag that is not on the list is
  * removed while the words inside it are kept.
  *
+ * The filter itself is `sanitize-html`, which parses the markup properly
+ * and cannot be fooled by a malformed tag. The version that was here
+ * before was a pattern that matched tags by hand, and a tag carrying an
+ * odd number of quotes did not match it — so such a tag was never looked
+ * at and was written out as it came in, which let an event handler
+ * through. A parser does not have that hole: whatever it cannot make
+ * sense of, it refuses.
+ *
  * The filter runs without a browser, so it can be used on the server as
  * well as in the editor.
  */
+import sanitizeHtml from "sanitize-html";
 
 /** The tags a description may use. */
-const ALLOWED_TAGS = new Set([
+const ALLOWED_TAGS = [
   "p",
   "br",
   "hr",
@@ -49,42 +58,93 @@ const ALLOWED_TAGS = new Set([
   "sub",
   "sup",
   "a",
-]);
-
-/** The tags that never have a closing one. */
-const VOID_TAGS = new Set(["br", "hr"]);
+];
 
 /** The attributes each tag may keep. */
-const ALLOWED_ATTRS: Record<string, Set<string>> = {
-  a: new Set(["href", "title", "target", "rel"]),
-  span: new Set(["style"]),
-  p: new Set(["style"]),
-  div: new Set(["style"]),
-  ul: new Set(["style"]),
-  ol: new Set(["style"]),
-  li: new Set(["style"]),
-  h2: new Set(["style"]),
-  h3: new Set(["style"]),
-  h4: new Set(["style"]),
-  h5: new Set(["style"]),
-  h6: new Set(["style"]),
-  mark: new Set(["style"]),
-  blockquote: new Set(["style"]),
+const ALLOWED_ATTRIBUTES: Record<string, string[]> = {
+  a: ["href", "title", "target", "rel"],
+  span: ["style"],
+  p: ["style"],
+  div: ["style"],
+  ul: ["style"],
+  ol: ["style"],
+  li: ["style"],
+  h2: ["style"],
+  h3: ["style"],
+  h4: ["style"],
+  h5: ["style"],
+  h6: ["style"],
+  mark: ["style"],
+  blockquote: ["style"],
 };
 
-/** The style properties a description may carry, and what each may say. */
-const ALLOWED_STYLES: Record<string, RegExp> = {
-  "font-size": /^\d{1,4}(\.\d{1,2})?(px|em|rem|pt|%)?$/i,
-  color: /^(#[0-9a-f]{3,8}|[a-z]{3,20}|rgba?\([\d\s,.%]+\))$/i,
-  "background-color": /^(#[0-9a-f]{3,8}|[a-z]{3,20}|rgba?\([\d\s,.%]+\))$/i,
-  "font-weight": /^(normal|bold|bolder|lighter|[1-9]00)$/i,
-  "font-style": /^(normal|italic|oblique)$/i,
-  "text-decoration": /^(none|underline|line-through|overline)$/i,
-  "text-align": /^(left|right|center|justify)$/i,
+/**
+ * The style properties a description may carry, and what each may say.
+ *
+ * The library wants them keyed by tag first and by property second. The
+ * tag is `*` — every tag — because the list of tags that may carry a
+ * `style` at all is settled by the attributes above.
+ */
+const ALLOWED_STYLES: Record<string, Record<string, RegExp[]>> = {
+  "*": {
+    "font-size": [/^\d{1,4}(\.\d{1,2})?(px|em|rem|pt|%)?$/i],
+    color: [/^(#[0-9a-f]{3,8}|[a-z]{3,20}|rgba?\([\d\s,.%]+\))$/i],
+    "background-color": [/^(#[0-9a-f]{3,8}|[a-z]{3,20}|rgba?\([\d\s,.%]+\))$/i],
+    "font-weight": [/^(normal|bold|bolder|lighter|[1-9]00)$/i],
+    "font-style": [/^(normal|italic|oblique)$/i],
+    "text-decoration": [/^(none|underline|line-through|overline)$/i],
+    "text-align": [/^(left|right|center|justify)$/i],
+  },
 };
 
-/** The links a description may point at. */
-const SAFE_LINK = /^(https?:|mailto:|tel:|\/|#|[^a-z0-9+.-]|$)/i;
+/** The schemes a link may use. Everything else is refused. */
+const SAFE_SCHEMES = new Set(["http", "https", "mailto", "tel"]);
+
+/**
+ * The named entities that matter to a URL.
+ *
+ * A browser reads `&#106;avascript:` as `javascript:`, so the check has
+ * to read it the same way before it decides. These are the ones that can
+ * change what a link points at.
+ */
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: "&",
+  apos: "'",
+  colon: ":",
+  gt: ">",
+  lt: "<",
+  nbsp: " ",
+  newline: "\n",
+  quot: '"',
+  tab: "\t",
+};
+
+/**
+ * Reads the entities in a string the way a browser would.
+ *
+ * A number written as `&#106;` or `&#x6a;` is a character, and so is
+ * `&colon;`. A browser turns them into the character before it looks at
+ * the URL, so the check has to do the same.
+ */
+function decodeHtmlEntities(value: string): string {
+  return value.replace(
+    /&(#[xX]?[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);?/g,
+    (whole, body: string) => {
+      if (body[0] === "#") {
+        const isHex = body[1] === "x" || body[1] === "X";
+        const code = Number.parseInt(isHex ? body.slice(2) : body.slice(1), isHex ? 16 : 10);
+        if (!Number.isFinite(code) || code <= 0 || code > 0x10ffff) return whole;
+        try {
+          return String.fromCodePoint(code);
+        } catch {
+          return whole;
+        }
+      }
+      const named = NAMED_ENTITIES[body.toLowerCase()];
+      return named ?? whole;
+    }
+  );
+}
 
 /**
  * Whether a link may be put in a description.
@@ -92,110 +152,47 @@ const SAFE_LINK = /^(https?:|mailto:|tel:|\/|#|[^a-z0-9+.-]|$)/i;
  * The editor asks this before it makes the link, and the filter asks it
  * again before the link is kept — so the two agree, and a link the editor
  * allows is a link the description keeps.
+ *
+ * A link with no scheme is a link within the shop — a path, an anchor or
+ * a query — and is allowed. A link with a scheme must name one of the
+ * four above.
  */
 export function isSafeLink(url: string): boolean {
-  return SAFE_LINK.test(url.trim());
+  const trimmed = url.trim();
+  if (!trimmed) return true;
+
+  // The characters a browser throws away inside a URL are thrown away
+  // here too, so that `java&#9;script:` is read as `javascript:`.
+  const decoded = decodeHtmlEntities(trimmed)
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001F\u007F]/g, "")
+    .trim();
+
+  const scheme = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(decoded);
+  if (!scheme) return true;
+  return SAFE_SCHEMES.has(scheme[1].toLowerCase());
 }
 
 /**
- * The blocks that are removed whole, content and all.
+ * The tags whose contents go with them.
  *
- * Their content is removed too: the words inside a `<script>` or a
- * `<style>` are code, not prose, and leaving them behind would put
- * `alert(1)` on the page as text.
+ * The words inside a `<script>` are code, not prose, and leaving them
+ * behind would put `alert(1)` on the page as text.
  */
-const DANGEROUS_BLOCKS = [
-  /<script\b[\s\S]*?<\/script\s*>/gi,
-  /<style\b[\s\S]*?<\/style\s*>/gi,
-  /<iframe\b[\s\S]*?<\/iframe\s*>/gi,
-  /<object\b[\s\S]*?<\/object\s*>/gi,
-  /<embed\b[^>]*>/gi,
-  /<applet\b[\s\S]*?<\/applet\s*>/gi,
-  /<svg\b[\s\S]*?<\/svg\s*>/gi,
-  /<math\b[\s\S]*?<\/math\s*>/gi,
-  /<template\b[\s\S]*?<\/template\s*>/gi,
-  /<noscript\b[\s\S]*?<\/noscript\s*>/gi,
-  /<!--[\s\S]*?-->/g,
-  /<!\[CDATA\[[\s\S]*?\]\]>/g,
-  /<!DOCTYPE[^>]*>/gi,
+const NON_TEXT_TAGS = [
+  "script",
+  "style",
+  "textarea",
+  "option",
+  "iframe",
+  "object",
+  "embed",
+  "applet",
+  "svg",
+  "math",
+  "template",
+  "noscript",
 ];
-
-/** A tag, with its attributes. */
-const TAG = /<\/?([a-zA-Z][a-zA-Z0-9-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)\/?>/g;
-
-/** One attribute of a tag. */
-const ATTR =
-  /([a-zA-Z_:][-a-zA-Z0-9_:.]*)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+))?/g;
-
-/**
- * The style declarations that are safe to keep.
- *
- * Each declaration is checked against the pattern for its property, so a
- * value that tries to reach outside — `url(...)`, `expression(...)` — is
- * dropped rather than escaped.
- */
-function filterStyle(value: string): string | null {
-  const kept: string[] = [];
-  for (const part of value.split(";")) {
-    const [rawProp, ...rest] = part.split(":");
-    if (!rawProp || rest.length === 0) continue;
-    const prop = rawProp.trim().toLowerCase();
-    const pattern = ALLOWED_STYLES[prop];
-    if (!pattern) continue;
-    const val = rest.join(":").trim();
-    if (!pattern.test(val)) continue;
-    kept.push(`${prop}: ${val}`);
-  }
-  return kept.length ? kept.join("; ") : null;
-}
-
-/**
- * The attributes of a tag that may be kept.
- *
- * An attribute that is not on the list is dropped, and so is anything that
- * begins with `on` — the handlers that run code.
- */
-function filterAttrs(tag: string, raw: string): string {
-  const allowed = ALLOWED_ATTRS[tag];
-  if (!allowed) return "";
-  const kept: string[] = [];
-  ATTR.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = ATTR.exec(raw))) {
-    const name = match[1].toLowerCase();
-    if (name.startsWith("on")) continue;
-    if (!allowed.has(name)) continue;
-    let value = (match[2] ?? "").trim();
-    if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1);
-    }
-    if (name === "style") {
-      const style = filterStyle(value);
-      if (!style) continue;
-      kept.push(`style="${style.replace(/"/g, "&quot;")}"`);
-      continue;
-    }
-    if (name === "href") {
-      const url = value.trim();
-      if (!isSafeLink(url)) continue;
-      kept.push(`href="${url.replace(/"/g, "&quot;")}"`);
-      continue;
-    }
-    if (name === "target") {
-      kept.push('target="_blank"');
-      continue;
-    }
-    if (name === "rel") {
-      kept.push('rel="noopener noreferrer"');
-      continue;
-    }
-    kept.push(`${name}="${value.replace(/"/g, "&quot;")}"`);
-  }
-  return kept.length ? ` ${kept.join(" ")}` : "";
-}
 
 /**
  * The HTML of a description, with everything unsafe taken out.
@@ -206,53 +203,36 @@ function filterAttrs(tag: string, raw: string): string {
 export function sanitizeRichText(html: string): string {
   if (!html) return "";
 
-  let working = html;
-  for (const block of DANGEROUS_BLOCKS) {
-    working = working.replace(block, "");
-  }
+  return sanitizeHtml(html, {
+    allowedTags: ALLOWED_TAGS,
+    allowedAttributes: ALLOWED_ATTRIBUTES,
+    allowedStyles: ALLOWED_STYLES,
 
-  // The tags that are still open, so that the ones left hanging at the end
-  // may be closed and the ones closed twice may be dropped.
-  const open: string[] = [];
-  const out: string[] = [];
-  let last = 0;
+    // A tag that is not on the list goes, and the words inside it stay.
+    disallowedTagsMode: "discard",
 
-  TAG.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = TAG.exec(working))) {
-    out.push(working.slice(last, match.index));
-    last = match.index + match[0].length;
+    // The words inside these are code, not prose, and go with them.
+    nonTextTags: NON_TEXT_TAGS,
 
-    const name = match[1].toLowerCase();
-    if (!ALLOWED_TAGS.has(name)) continue;
+    // Only these four schemes. A link with no scheme — a path, an anchor,
+    // a query — is a link within the shop and is allowed.
+    allowedSchemes: ["http", "https", "mailto", "tel"],
+    allowedSchemesByTag: { a: ["http", "https", "mailto", "tel"] },
+    allowProtocolRelative: false,
 
-    const isClosing = match[0].startsWith("</");
-    if (isClosing) {
-      const at = open.lastIndexOf(name);
-      if (at === -1) continue;
-      // Anything opened inside it is closed first, so the result is balanced.
-      for (let i = open.length - 1; i >= at; i--) {
-        out.push(`</${open[i]}>`);
-      }
-      open.length = at;
-      continue;
-    }
-
-    const attrs = filterAttrs(name, match[2] ?? "");
-    if (VOID_TAGS.has(name)) {
-      out.push(`<${name} />`);
-      continue;
-    }
-    out.push(`<${name}${attrs}>`);
-    open.push(name);
-  }
-
-  out.push(working.slice(last));
-  for (let i = open.length - 1; i >= 0; i--) {
-    out.push(`</${open[i]}>`);
-  }
-
-  return out.join("");
+    // A link that opens a new tab must not hand the new tab a handle on
+    // this one.
+    transformTags: {
+      a: (tagName, attribs) => {
+        const next = { ...attribs };
+        if ("target" in next) {
+          next.target = "_blank";
+          next.rel = "noopener noreferrer";
+        }
+        return { tagName, attribs: next };
+      },
+    },
+  });
 }
 
 /**

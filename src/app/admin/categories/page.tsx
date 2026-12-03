@@ -24,7 +24,7 @@ export default async function AdminCategoriesPage({
 }: {
   searchParams: Promise<SP>;
 }) {
-  const user = await requirePermission("catalog.view");
+  const user = await requirePermission("catalog.view", "/admin/categories");
   const canManage = can(user.role, "catalog.manage");
   const sp = await searchParams;
   const tab: TaxonomyTab = one(sp.tab) === "brands" ? "brands" : "categories";

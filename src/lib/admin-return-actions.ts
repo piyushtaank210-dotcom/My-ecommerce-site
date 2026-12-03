@@ -99,13 +99,17 @@ export async function approveReturnAction(
 
   const returnId = String(formData.get("returnId") ?? "").trim();
   const adminNotes = String(formData.get("adminNotes") ?? "").trim();
+  // Whether the note is for the customer to read. The shop says so
+  // explicitly rather than the shop guessing which was meant.
+  const shareNotesWithCustomer = formData.get("shareNotesWithCustomer") === "on";
 
   if (!returnId) return { ok: false, message: "Return ID missing." };
 
   const result = (await approveReturnRequest(
     returnId,
     { id: staff.id, name: staff.name },
-    adminNotes || undefined
+    adminNotes || undefined,
+    { shareNotesWithCustomer }
   ));
 
   if (result.ok) {

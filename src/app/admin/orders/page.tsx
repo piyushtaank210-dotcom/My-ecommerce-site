@@ -26,7 +26,7 @@ export default async function AdminOrdersPage({
 }: {
   searchParams: Promise<SP>;
 }) {
-  const user = await requirePermission("orders.view");
+  const user = await requirePermission("orders.view", "/admin/orders");
   const sp = await searchParams;
   const canUpdate = can(user.role, "orders.update");
 

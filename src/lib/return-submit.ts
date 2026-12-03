@@ -98,8 +98,34 @@ export async function submitReturnRequest(
   if (!order) return { ok: false, message: "Order not found." };
 
   // The order must belong to the person making the claim.
-  if (user && order.user_id && order.user_id !== user.id) {
+  //
+  // A claim is made by an account: the shop asks for a sign-in before
+  // the checkout, so every order the shop makes has an owner, and only
+  // that owner may claim against it. An order that belongs to no
+  // account — one placed before accounts existed — is claimed by
+  // whoever's address it carries, which is the only thing on it that
+  // points at a person.
+  //
+  // Without this, anybody who had seen an order id could file a claim
+  // against somebody else's order.
+  if (!user) {
+    return {
+      ok: false,
+      message: "Please sign in to your account to open a return request.",
+    };
+  }
+  if (order.user_id !== null && order.user_id !== user.id) {
     return { ok: false, message: "You are not authorized to return this order." };
+  }
+  if (order.user_id === null) {
+    const onTheOrder = order.email.trim().toLowerCase();
+    const onTheAccount = user.email.trim().toLowerCase();
+    if (!onTheOrder || onTheOrder !== onTheAccount) {
+      return {
+        ok: false,
+        message: "You are not authorized to return this order.",
+      };
+    }
   }
 
   // A claim can only be made once the parcel has arrived, and only
@@ -192,9 +218,66 @@ export async function submitReturnRequest(
     };
   }
 
+  // The items being claimed are worked out from the order, not taken
+  // from what the browser sent. The browser says which lines it wants;
+  // the shop decides what those lines were and what they cost.
+  //
+  // A line that is not on this order is refused, the price is the price
+  // the customer paid, and the quantity is capped at what was ordered.
+  const orderLines = new Map<number, (typeof order.items)[number]>();
+  for (const line of order.items) {
+    if (line.id !== null && line.id !== undefined) orderLines.set(Number(line.id), line);
+  }
+
+  const claimedItems: {
+    orderItemId: number;
+    productSlug: string;
+    variantId: string | null;
+    name: string;
+    price: number;
+    quantity: number;
+  }[] = [];
+
+  for (const it of input.items) {
+    const line = orderLines.get(Number(it.orderItemId));
+    if (!line) {
+      return {
+        ok: false,
+        errors: { items: "One of the items you picked is not on this order." },
+        message: "One of the items you picked is not on this order.",
+      };
+    }
+    const ordered = Number(line.quantity ?? 0);
+    const asked = Number(it.quantity);
+    if (!Number.isFinite(asked) || asked <= 0) {
+      return {
+        ok: false,
+        errors: { items: "Choose how many of each item you are returning." },
+        message: "Choose how many of each item you are returning.",
+      };
+    }
+    if (asked > ordered) {
+      return {
+        ok: false,
+        errors: {
+          items: `You ordered ${ordered} of ${line.name}, so that is all that can be returned.`,
+        },
+        message: `You ordered ${ordered} of ${line.name}, so that is all that can be returned.`,
+      };
+    }
+    claimedItems.push({
+      orderItemId: Number(it.orderItemId),
+      productSlug: String(line.product_slug ?? ""),
+      variantId: line.variant_id ?? null,
+      name: String(line.name ?? ""),
+      price: Number(line.price ?? 0),
+      quantity: asked,
+    });
+  }
+
   // One claim per item: a second request about the same unit is
   // refused, and the customer is told about the one that is open.
-  for (const it of input.items) {
+  for (const it of claimedItems) {
     if (!(await isProductReturnable(it.productSlug))) {
       return { ok: false, message: `${it.name} is marked as non-returnable.` };
     }
@@ -309,7 +392,7 @@ export async function submitReturnRequest(
         sha256: e.sha256,
         note: evidenceExcused || null,
       })),
-      items: input.items,
+      items: claimedItems,
     }));
   } catch (err) {
     return {

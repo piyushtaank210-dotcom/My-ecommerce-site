@@ -263,6 +263,14 @@ export async function applyOrderStatus(
      * that did not happen.
      */
     cancellation?: { reason: string; reasonCode: string };
+    /**
+     * When the parcel actually arrived, when the shop knows it.
+     *
+     * The courier says a parcel was delivered at a moment in time, and
+     * that moment is when the return window opens. When the shop does
+     * not know it, the moment the order was marked delivered is used.
+     */
+    deliveredAt?: string | null;
   } = {}
 ): Promise<{ ok: boolean; message?: string }> {
   const db = getDb();
@@ -377,8 +385,8 @@ export async function applyOrderStatus(
 
       if (status === "delivered") {
         (await db.prepare(
-          "UPDATE orders SET status = ?, delivered_at = COALESCE(delivered_at, datetime('now')) WHERE id = ?"
-        ).run(status, orderId));
+          "UPDATE orders SET status = ?, delivered_at = COALESCE(delivered_at, ?) WHERE id = ?"
+        ).run(status, options.deliveredAt ?? new Date().toISOString(), orderId));
 
         // An order paid for at the door is paid for once it has been
         // delivered. It is the one moment the money changes hands, and
@@ -582,4 +590,70 @@ export async function getOrdersForUser(userId: number): Promise<Order[]> {
     rows.map(async (r) => (await getOrder(str(r.id))))
   );
   return orders.filter((o): o is Order => o !== null);
+}
+
+/**
+ * An order this customer has already started for this exact basket.
+ *
+ * A basket is not emptied until the money is in, so between the moment
+ * an order is started and the moment it is paid for, the customer still
+ * has the basket in front of them. If they press "Pay now" again — in
+ * another tab, or after a reload that gave the browser a fresh attempt
+ * id — the shop must not make a second order and take the stock off the
+ * shelf a second time.
+ *
+ * So the shop looks for an order that is already waiting for its money
+ * and holds exactly the things the basket holds. If there is one, that
+ * is the order to pay against. One that holds something else, or that
+ * the back office has already moved on, is left alone.
+ *
+ * Nothing here decides whether an order may be made — that is the
+ * claim the attempt makes. This only stops the same basket being turned
+ * into two orders.
+ */
+export async function findOpenOrderForBasket(
+  userId: number,
+  lines: CheckoutLine[]
+): Promise<string | null> {
+  if (!lines.length) return null;
+  const db = getDb();
+
+  // The orders this customer has that are still waiting for their money.
+  const open = (await db
+    .prepare(
+      `SELECT id FROM orders
+        WHERE user_id = ?
+          AND status = 'pending'
+          AND payment_status = 'pending'
+          AND payment_reference IS NULL
+        ORDER BY created_at DESC
+        LIMIT 10`
+    )
+    .all(userId)) as Row[];
+
+  for (const row of open) {
+    const id = str(row.id);
+    const held = (await db
+      .prepare(
+        `SELECT product_slug, variant_id, quantity FROM order_items
+          WHERE order_id = ? ORDER BY id`
+      )
+      .all(id)) as Row[];
+    if (held.length !== lines.length) continue;
+
+    // The same things, in the same quantities. The order of the lines is
+    // not what matters — the same basket written down in another order
+    // is the same basket.
+    const wanted = new Map<string, number>();
+    for (const line of lines) {
+      wanted.set(`${line.productSlug}::${line.variantId ?? ""}`, line.quantity);
+    }
+    const same = held.every((h) => {
+      const key = `${str(h.product_slug)}::${strOrNull(h.variant_id) ?? ""}`;
+      return wanted.get(key) === num(h.quantity);
+    });
+    if (same) return id;
+  }
+
+  return null;
 }

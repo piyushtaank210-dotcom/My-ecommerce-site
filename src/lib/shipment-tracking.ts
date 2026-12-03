@@ -24,12 +24,13 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { getDb, withTransaction } from "./db";
-import { getOrder } from "./orders";
+import { applyOrderStatus, getOrder } from "./orders";
 import { notify } from "./notifications";
 import {
   normaliseAwb,
   shiprocketTrackingUrl,
   shipmentStatusFromCourier,
+  shipmentStatusGoesBackwards,
   type ShipmentStatus,
 } from "./shipment-status";
 import {
@@ -250,13 +251,42 @@ export async function saveTrackingUpdate(
   const source: TrackingSource = update.source === "webhook" ? "webhook" : "api";
   const events = update.events ?? [];
 
-  const status =
+  const saidStatus =
     update.status ??
     shipmentStatusFromCourier({
       code: update.statusCode ?? events[0]?.status ?? null,
       label: update.statusLabel ?? events[0]?.statusLabel ?? null,
       status: update.statusText ?? events[0]?.activity ?? null,
+      activity: events[0]?.activity ?? null,
     });
+
+  // A parcel does not go backwards.
+  //
+  // The courier sends its news again now and then, and a delivery can
+  // arrive late — carrying an older piece of news than the one already
+  // recorded. The parcel keeps the state it has reached, and the customer
+  // is not told that it has gone backwards.
+  //
+  // The courier's own words are still written down. The journey is the
+  // record of what happened, and it is not edited.
+  const currentRow = (await getDb()
+    .prepare(
+      `SELECT s.status FROM order_shipments s
+         JOIN orders o ON o.id = s.order_id
+        WHERE s.order_id = ? AND s.awb_key = ?`
+    )
+    .get(orderId, awbKey)) as { status?: string } | undefined;
+
+  const currentStatus = (
+    currentRow?.status === null || currentRow?.status === undefined
+      ? null
+      : String(currentRow.status)
+  ) as ShipmentStatus | null;
+
+  const status =
+    currentStatus && shipmentStatusGoesBackwards(currentStatus, saidStatus)
+      ? currentStatus
+      : saidStatus;
 
   // The first thing the courier said that means the parcel has gone.
   const shipmentDate =
@@ -404,6 +434,18 @@ export async function saveTrackingUpdate(
     await notifyCustomerAboutShipment({ orderId, status, awb });
   }
 
+  // A parcel the courier says has arrived has delivered the order. The
+  // order's own status is what the customer reads, what the return
+  // window is measured from, and what the back office sorts by — so it
+  // is moved forward here rather than waiting for somebody to notice.
+  //
+  // The order's own rules still hold: it moves forward only, an order
+  // that has been cancelled is left alone, and one that has not left
+  // the shop is not delivered by a parcel that never did.
+  if (status === "delivered") {
+    await markOrderDelivered(orderId, update.deliveredAt ?? null);
+  }
+
   return {
     ok: true,
     message:
@@ -416,6 +458,53 @@ export async function saveTrackingUpdate(
     newEvents: written.newEvents,
     statusChanged: written.statusChanged,
   };
+}
+
+/**
+ * The order that the parcel belongs to, marked as delivered.
+ *
+ * The courier is the authority on whether a parcel arrived, and the
+ * order's own status is what the customer reads and what the return
+ * window is measured from. So a parcel the courier says has arrived
+ * moves its order forward to `delivered`.
+ *
+ * The order's own rules are still the rules:
+ *
+ *   · it moves forward only — the shop's status machine decides whether
+ *     the move is allowed, and it refuses anything backwards
+ *   · an order that has been cancelled is left exactly as it is; a
+ *     parcel that arrives after the shop called it off does not undo
+ *     that
+ *   · an order that has not left the shop is not delivered by a parcel
+ *     that never did
+ *   · an order that is already delivered is left alone, so the customer
+ *     is not told twice
+ */
+async function markOrderDelivered(
+  orderId: string,
+  deliveredAt: string | null
+): Promise<void> {
+  const order = await getOrder(orderId);
+  if (!order) return;
+
+  // The statuses an order can be in once it has been sent out. A parcel
+  // that was never dispatched cannot deliver an order.
+  if (
+    order.status !== "confirmed" &&
+    order.status !== "packed" &&
+    order.status !== "shipped"
+  ) {
+    return;
+  }
+
+  const result = await applyOrderStatus(orderId, "delivered", null, {
+    deliveredAt,
+  });
+  if (!result.ok) {
+    // The order's own workflow refused the move. That is the last word:
+    // the shop's rules about an order are not overruled by the courier.
+    return;
+  }
 }
 
 /**
@@ -609,9 +698,10 @@ export async function refreshShipmentTracking(input: {
 
   const current = tracking.events[0] ?? null;
   const status = shipmentStatusFromCourier({
-    code: current?.status ?? null,
-    label: current?.statusLabel ?? null,
+    code: current?.status ?? tracking.currentStatusCode ?? null,
+    label: current?.statusLabel ?? tracking.currentStatusLabel ?? null,
     status: tracking.currentStatus ?? current?.activity ?? null,
+    activity: current?.activity ?? null,
   });
 
   const result = await saveTrackingUpdate({

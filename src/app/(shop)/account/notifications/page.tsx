@@ -1,10 +1,14 @@
 import Link from "next/link";
-import { Bell, BellOff, CheckCheck, ArrowRight, MailCheck } from "lucide-react";
+import { Bell, BellOff, CheckCheck, ArrowRight, MailCheck, MessageSquare } from "lucide-react";
 import { requireUser } from "@/lib/guard";
 import {
   getNotificationsForUser,
   getUnreadNotificationCount,
 } from "@/lib/notifications";
+import {
+  markAllMessagesReadAction,
+  markMessageReadAction,
+} from "@/lib/notification-actions";
 import { formatDate } from "@/lib/format";
 
 export const metadata = { title: "Notifications" };
@@ -34,9 +38,20 @@ export default async function AccountNotificationsPage() {
           </p>
         </div>
         {unread > 0 && (
-          <span className="rounded-full bg-brand px-2.5 py-1 text-[12px] font-bold text-white">
-            {unread} new
-          </span>
+          <div className="flex items-center gap-2.5">
+            <span className="rounded-full bg-brand px-2.5 py-1 text-[12px] font-bold text-white">
+              {unread} new
+            </span>
+            <form action={markAllMessagesReadAction}>
+              <button
+                type="submit"
+                className="btn btn-outline btn-sm"
+              >
+                <CheckCheck className="h-3.5 w-3.5" />
+                Mark all as read
+              </button>
+            </form>
+          </div>
         )}
       </header>
 
@@ -95,6 +110,16 @@ export default async function AccountNotificationsPage() {
                   </p>
 
                   <div className="mt-2 flex flex-wrap items-center gap-3">
+                    {n.enquiry_id !== null && (
+                      <Link
+                        href="/account/enquiries"
+                        className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-brand hover:underline"
+                      >
+                        <MessageSquare className="h-3 w-3" />
+                        See your enquiries
+                        <ArrowRight className="h-3 w-3" />
+                      </Link>
+                    )}
                     {n.return_id && (
                       <Link
                         href={`/account/returns/${n.return_id}`}
@@ -130,6 +155,17 @@ export default async function AccountNotificationsPage() {
                         We could not send this by email. It is here, and
                         the shop has been told.
                       </span>
+                    )}
+                    {n.status === "unread" && (
+                      <form action={markMessageReadAction} className="ml-auto">
+                        <input type="hidden" name="id" value={n.id} />
+                        <button
+                          type="submit"
+                          className="text-[12px] font-semibold text-brand hover:underline"
+                        >
+                          Mark as read
+                        </button>
+                      </form>
                     )}
                   </div>
                 </div>

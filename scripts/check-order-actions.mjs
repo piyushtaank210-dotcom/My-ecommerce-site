@@ -747,6 +747,31 @@ try {
   chrome.kill();
 
   const db = getDb();
+
+  // The stock this run took out of the shelf goes back on it. Without
+  // this the test quietly drains the catalogue every time it is run,
+  // and a later run has nothing to order. It goes back before the rows
+  // are removed, because the movement is recorded against the order.
+  {
+    const { putStockBack } = await import("../src/lib/inventory.ts");
+    for (const id of createdOrders) {
+      await putStockBack(
+        db,
+        id,
+        {
+          id: 0,
+          product_slug: fixture.slug,
+          variant_id: fixture.variantId,
+          quantity: 2,
+        },
+        "restock",
+        "The order-actions check put it back",
+        null,
+        null
+      );
+    }
+  }
+
   await withTransaction(async (tx) => {
     for (const id of createdOrders) {
       await tx.prepare("DELETE FROM order_refunds WHERE order_id = ?").run(id);

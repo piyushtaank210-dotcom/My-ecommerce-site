@@ -462,9 +462,12 @@ export function readTracking(
     const summary = firstOf(d.shipment_track);
     const summaryRow = (summary ?? {}) as Record<string, unknown>;
 
-    const events = (Array.isArray(d.shipment_track_activities)
-      ? d.shipment_track_activities
-      : []
+    const events = (
+      Array.isArray(d.shipment_track_activities)
+        ? d.shipment_track_activities
+        : Array.isArray(d.scans)
+          ? d.scans
+          : []
     ).map(readActivity);
 
     const current = events[0] ?? null;
@@ -534,7 +537,12 @@ function readActivity(row: unknown): ShiprocketTrackingEvent {
     statusLabel: text(r["sr-status-label"]),
     activity: text(r.activity),
     location: text(r.location),
-    occurredAt: text(r.date),
+    // The date is put into the shop's own format here, rather than
+    // being left as the courier wrote it. The same event can arrive
+    // through the API and through the webhook, and the two write the
+    // date down differently — so one event would be written twice, and
+    // the timeline would sort them wrongly.
+    occurredAt: courierDate(text(r.date)),
   };
 }
 

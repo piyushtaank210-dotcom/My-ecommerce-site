@@ -3,6 +3,7 @@ import { formatDate, formatDateTime } from "@/lib/format";
 import {
   SHIPMENT_STATUS_LABEL,
   SHIPMENT_STATUS_NOTE,
+  shipmentStatusFromCourier,
   type ShipmentStatus,
 } from "@/lib/shipment-status";
 import type { Shipment, TrackingEvent } from "@/lib/shipment-tracking";
@@ -100,7 +101,16 @@ export function ShipmentTracking({
             Latest update
           </p>
           <p className="mt-1 text-[13px] text-ink">
-            {latest.activity ?? latest.statusLabel ?? latest.status ?? "Update received"}
+            {latest.activity ??
+              (latest.statusLabel || latest.status
+                ? SHIPMENT_STATUS_LABEL[
+                    shipmentStatusFromCourier({
+                      code: latest.statusCode ?? latest.status ?? null,
+                      label: latest.statusLabel ?? null,
+                      status: null,
+                    })
+                  ]
+                : "Update received")}
           </p>
           <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-gray-500">
             {latest.location && (
@@ -181,11 +191,27 @@ export function ShipmentTracking({
                 </span>
                 <span className="min-w-0 flex-1 pb-4">
                   <span className="block text-[13px] font-semibold text-ink">
-                    {event.statusLabel ?? event.status ?? "Update"}
+                    {/* The shop's own words for where the parcel is. The
+                        courier's code — "DLVD", "OFD" — is not something
+                        a customer needs to read, and half the time it
+                        says nothing at all. */}
+                    {(() => {
+                      const said = shipmentStatusFromCourier({
+                        code: event.statusCode ?? event.status ?? null,
+                        label: event.statusLabel ?? null,
+                        status: event.activity ?? null,
+                      });
+                      return SHIPMENT_STATUS_LABEL[said];
+                    })()}
                   </span>
-                  {event.activity && event.activity !== (event.statusLabel ?? event.status) && (
+                  {event.activity && (
                     <span className="mt-0.5 block text-[12.5px] text-gray-600">
                       {event.activity}
+                    </span>
+                  )}
+                  {event.statusLabel && event.statusLabel !== event.activity && (
+                    <span className="mt-0.5 block text-[12px] text-gray-400">
+                      {event.statusLabel}
                     </span>
                   )}
                   <span className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-gray-500">

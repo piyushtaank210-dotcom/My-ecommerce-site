@@ -17,13 +17,14 @@ import {
 import {
   claimCheckoutAttempt,
   checkoutIdempotencyKey,
+  findGatewayOrder,
   gatewayOrderForAttempt,
   orderIdForAttempt,
   recordGatewayOrder,
   releaseCheckoutAttempt,
   settleCheckoutAttempt,
 } from "@/lib/gateway-records";
-import { generateOrderId } from "@/lib/orders";
+import { findOpenOrderForBasket, generateOrderId } from "@/lib/orders";
 import { createGatewayOrder, MINIMUM_AMOUNT } from "@/lib/payment-gateway";
 import { signPendingOrder } from "@/lib/pending-order";
 import { ensureSessionId } from "@/lib/session";
@@ -207,7 +208,7 @@ export async function POST(request: Request) {
       currency: gatewayCurrency(),
       key_id: gatewayKeyId(),
       shop_order_id: forOrderId,
-      pending_token: signPendingOrder(forOrderId, sessionId),
+      pending_token: signPendingOrder(forOrderId, sessionId, user.id),
     });
 
   /**
@@ -303,6 +304,27 @@ export async function POST(request: Request) {
         idempotencyKey,
       });
       return answerFor(taken.order.orderId, claim.orderId);
+    }
+  }
+
+  /*
+    The basket is not emptied until the money is in, so the customer
+    still has it in front of them between the moment an order is started
+    and the moment it is paid for. If they press "Pay now" again — in
+    another tab, or after a reload that gave the browser a fresh attempt
+    id — the shop must not make a second order and take the stock off
+    the shelf a second time.
+
+    So before anything is made, the shop looks for an order this
+    customer has already started for exactly this basket. If there is
+    one, that is the order to pay against, and it comes with the
+    gateway's order that goes with it.
+  */
+  const openOrder = await findOpenOrderForBasket(user.id, basket.lines);
+  if (openOrder && openOrder !== orderId) {
+    const existing = await findGatewayOrder(openOrder);
+    if (existing) {
+      return answerFor(existing.gatewayOrderId, existing.orderId);
     }
   }
 

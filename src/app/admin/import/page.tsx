@@ -13,7 +13,7 @@ export const metadata = { title: "Import & export" };
  * before anything is written.
  */
 export default async function AdminImportPage() {
-  const user = await requirePermission("catalog.view");
+  const user = await requirePermission("catalog.view", "/admin/import");
   const canManage = can(user.role, "catalog.manage");
 
   // The purchase cost is only in the columns an administrator may see.

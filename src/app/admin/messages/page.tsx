@@ -37,7 +37,7 @@ export default async function AdminMessagesPage({
 }: {
   searchParams: Promise<SP>;
 }) {
-  const user = await requirePermission("messages.view");
+  const user = await requirePermission("messages.view", "/admin/messages");
   const sp = await searchParams;
   const canHandle = can(user.role, "messages.handle");
 

@@ -167,7 +167,7 @@ function giveTheCourier(awb, over = {}) {
         status: "OFD",
         activity: "Out for Delivery",
         location: "MADANPALLI, Madanapalli, ANDHRA PRADESH",
-        srStatus: "17",
+        srStatus: "19",
         label: "OUT FOR DELIVERY",
       },
       {
@@ -427,7 +427,7 @@ try {
         status: "OFD",
         activity: "Out for Delivery",
         location: "LUDHIANA, PUNJAB",
-        srStatus: "17",
+        srStatus: "19",
         label: "OUT FOR DELIVERY",
       },
     ],
@@ -608,8 +608,16 @@ try {
     !maySeeOrder(customerB, { user_id: ownedByA.id })
   );
   check(
-    "and a guest with the order's id may open it",
-    maySeeOrder(null, { user_id: ownedByA.userId })
+    "and a visitor who is not signed in may not either",
+    !maySeeOrder(null, { user_id: ownedByA.id })
+  );
+  check(
+    "an order with no owner is opened by the address it carries",
+    maySeeOrder(customerA, { user_id: null, email: customerA.email })
+  );
+  check(
+    "and by nobody else",
+    !maySeeOrder(customerB, { user_id: null, email: customerA.email })
   );
 
   await signIn(customerB.id);

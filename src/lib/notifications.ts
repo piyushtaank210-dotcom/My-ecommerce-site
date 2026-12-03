@@ -1,5 +1,5 @@
 import { getDb } from "./db";
-import { sendEmail, type MailResult } from "./mail";
+import { enquiryNotificationAddress, sendEmail, type MailResult } from "./mail";
 
 /**
  * What the shop tells people, and how it tells them.
@@ -55,6 +55,8 @@ export const NOTIFICATION_KINDS = [
   "cancellation_requested",
   "cancellation_approved",
   "cancellation_rejected",
+  // The shop answering an enquiry.
+  "enquiry_replyed",
 ] as const;
 
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
@@ -75,6 +77,8 @@ export type NotificationInput = {
   returnId?: string | null;
   /** The order it is about, when it is about an order. */
   orderId?: string | null;
+  /** The enquiry it is about, when it is about an enquiry. */
+  enquiryId?: number | null;
   /** What it is about. */
   kind: NotificationKind;
   /** The headline. */
@@ -105,9 +109,9 @@ export async function notify(input: NotificationInput): Promise<void> {
     const inserted = (await db
       .prepare(
         `INSERT INTO notifications
-           (audience, user_id, email, return_id, order_id, channel, kind, title, body,
+           (audience, user_id, email, return_id, order_id, enquiry_id, channel, kind, title, body,
             status, dedupe_key)
-         VALUES (?, ?, ?, ?, ?, 'in_app', ?, ?, ?, 'unread', ?)
+         VALUES (?, ?, ?, ?, ?, ?, 'in_app', ?, ?, ?, 'unread', ?)
          ON CONFLICT (dedupe_key) DO NOTHING
          RETURNING id`
       )
@@ -117,6 +121,7 @@ export async function notify(input: NotificationInput): Promise<void> {
         input.email ?? null,
         input.returnId ?? null,
         input.orderId ?? null,
+        input.enquiryId ?? null,
         input.kind,
         input.title,
         input.body,
@@ -252,6 +257,10 @@ function customerOrderLink(orderId: string): string {
 
 /**
  * A message to the back office about a request.
+ *
+ * It is written down for the back office to read, and it is sent to the
+ * shop's own address as well — a message that is only written down is
+ * a message nobody sees until they go looking for it.
  */
 export async function notifyAdmins(input: {
   returnId: string;
@@ -263,11 +272,113 @@ export async function notifyAdmins(input: {
   await notify({
     audience: "admin",
     returnId: input.returnId,
+    orderId: input.orderId,
+    email: enquiryNotificationAddress(),
     kind: input.kind,
     title: input.title,
     body: input.body,
     dedupeKey: `admin:return:${input.returnId}:${input.kind}`,
   });
+}
+
+/**
+ * A message to the back office about an enquiry.
+ *
+ * The shop's own address, and the same address the enquiry itself was
+ * sent to, so that everything about a customer arrives in one place.
+ */
+export async function notifyAdminsAboutEnquiry(input: {
+  enquiryId: number;
+  kind: NotificationKind;
+  title: string;
+  body: string;
+}): Promise<void> {
+  await notify({
+    audience: "admin",
+    enquiryId: input.enquiryId,
+    email: enquiryNotificationAddress(),
+    kind: input.kind,
+    title: input.title,
+    body: input.body,
+    dedupeKey: `admin:enquiry:${input.enquiryId}:${input.kind}`,
+  });
+}
+
+/**
+ * The back office's own messages, newest first.
+ *
+ * These are the messages written for the shop rather than for a
+ * customer. They are the ones nobody was reading, because there was
+ * nowhere that read them.
+ */
+export async function getAdminNotifications(
+  limit = 50
+): Promise<
+  {
+    id: number;
+    return_id: string | null;
+    order_id: string | null;
+    enquiry_id: number | null;
+    kind: string;
+    title: string;
+    body: string;
+    status: string;
+    email_status: string | null;
+    read_at: string | null;
+    created_at: string;
+  }[]
+> {
+  return (await getDb()
+    .prepare(
+      `SELECT id, return_id, order_id, enquiry_id, kind, title, body, status, email_status,
+              read_at, created_at
+         FROM notifications
+        WHERE audience = 'admin'
+        ORDER BY created_at DESC
+        LIMIT ?`
+    )
+    .all(limit)) as never;
+}
+
+/**
+ * How many of the back office's own messages have not been read.
+ */
+export async function getUnreadAdminNotificationCount(): Promise<number> {
+  const row = (await getDb()
+    .prepare(
+      `SELECT COUNT(*) AS n FROM notifications
+        WHERE audience = 'admin' AND status = 'unread'`
+    )
+    .get()) as { n?: number } | undefined;
+  return Number(row?.n ?? 0);
+}
+
+/**
+ * Marks one of the back office's messages as read.
+ */
+export async function markAdminNotificationRead(id: number): Promise<boolean> {
+  const result = (await getDb()
+    .prepare(
+      `UPDATE notifications
+          SET status = 'read', read_at = datetime('now')
+        WHERE id = ? AND audience = 'admin'`
+    )
+    .run(id)) as { changes: number };
+  return result.changes > 0;
+}
+
+/**
+ * Marks every one of the back office's messages as read.
+ */
+export async function markAllAdminNotificationsRead(): Promise<number> {
+  const result = (await getDb()
+    .prepare(
+      `UPDATE notifications
+          SET status = 'read', read_at = datetime('now')
+        WHERE audience = 'admin' AND status = 'unread'`
+    )
+    .run()) as { changes: number };
+  return result.changes;
 }
 
 /**
@@ -281,6 +392,7 @@ export async function getNotificationsForUser(
     id: number;
     return_id: string | null;
     order_id: string | null;
+    enquiry_id: number | null;
     kind: string;
     title: string;
     body: string;
@@ -293,7 +405,7 @@ export async function getNotificationsForUser(
 > {
   return (await getDb()
     .prepare(
-      `SELECT id, return_id, order_id, kind, title, body, status, email_status,
+      `SELECT id, return_id, order_id, enquiry_id, kind, title, body, status, email_status,
               read_at, created_at
          FROM notifications
         WHERE user_id = ? AND audience = 'customer'

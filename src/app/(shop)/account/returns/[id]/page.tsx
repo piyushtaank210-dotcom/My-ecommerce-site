@@ -21,6 +21,7 @@ import {
 import { getCurrentUser } from "@/lib/auth";
 import {
   getReturnRequest,
+  customerVisibleEvents,
   RETURN_STATUS_LABEL,
   RETURN_STATUS_TONE,
   RETURN_TYPE_LABEL,
@@ -88,9 +89,18 @@ export default async function CustomerReturnDetailPage({
   const currentStage = customerStageIndex(ret.status);
   const stages = customerStagesFor(ret.type);
 
+  // The events the customer may read.
+  //
+  // The back office writes some notes for itself — a warehouse remark, a
+  // phone call, an internal update. Those are marked internal, and this
+  // is where they are taken out. Every part of this page reads the
+  // timeline from here, so that an internal note cannot reach the
+  // customer through any part of it.
+  const events = customerVisibleEvents(ret.events);
+
   /** The date a stage was reached, from the request own history. */
   const stageDate = (key: string): string | null => {
-    const ev = ret.events.find((e) => e.status === key);
+    const ev = events.find((e) => e.status === key);
     return ev ? formatDate(ev.created_at) : null;
   };
 
@@ -117,7 +127,7 @@ export default async function CustomerReturnDetailPage({
 
   // The note the shop left for the customer, when it has asked for more.
   // It is the message that was written for them — never an internal note.
-  const latestStaffEvent = [...ret.events]
+  const latestStaffEvent = [...events]
     .reverse()
     .find((e) => e.actor_type === "staff" && e.note);
 
@@ -780,7 +790,7 @@ export default async function CustomerReturnDetailPage({
         </div>
 
         <ol className="relative space-y-4 border-l border-gray-200 pl-4 ml-2">
-          {ret.events.map((ev) => (
+          {events.map((ev) => (
             <li key={ev.id} className="relative">
               <span className="absolute -left-[21px] top-1 h-2.5 w-2.5 rounded-full bg-brand" />
               <div className="flex flex-wrap items-center justify-between gap-2">

@@ -50,10 +50,18 @@ export async function createContactMessage(
 ): Promise<{ id: number; emailStatus: string }> {
   const db = getDb();
 
+  // The account the enquiry came from, when the customer was signed in
+  // when they wrote it. The contact page is open to anybody, so there
+  // may not be one — and that is fine: the enquiry is found by the
+  // address on it instead.
+  const { currentAccountId } = await import("./customer-enquiries");
+  const accountId = await currentAccountId();
+
   const inserted = (await db
     .prepare(
-      `INSERT INTO contact_messages (name, email, phone, subject, order_id, message)
-       VALUES (?,?,?,?,?,?)
+      `INSERT INTO contact_messages
+         (name, email, phone, subject, order_id, message, user_id)
+       VALUES (?,?,?,?,?,?,?)
        RETURNING id`
     )
     .run(
@@ -62,7 +70,8 @@ export async function createContactMessage(
       input.phone || null,
       input.subject,
       input.orderId,
-      input.message
+      input.message,
+      accountId
     )) as {
     lastInsertRowid?: number;
     id?: number;

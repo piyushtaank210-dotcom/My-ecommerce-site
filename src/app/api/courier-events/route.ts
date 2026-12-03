@@ -182,9 +182,19 @@ async function handleDelivery(
     "sr-status-label",
     "sr_status_label",
   ]);
+  // The courier's own words about where the parcel is.
+  //
+  // The courier sends two kinds of delivery. The tracking delivery says
+  // where the parcel is in `current_status`, and the AWB-status delivery
+  // says it in `awb_status` — which is the one the courier sends when
+  // the parcel's status changes and there is no journey with it. Both
+  // are read, so that neither kind of delivery leaves the shop with
+  // nothing to say.
   const text = readString(payload, [
     "current_status",
     "currentStatus",
+    "awb_status",
+    "awbStatus",
     "shipment_status",
     "status_description",
     "activity",
@@ -194,10 +204,26 @@ async function handleDelivery(
   ]);
   const location = readString(payload, ["location", "Location", "city", "hub"]);
   const occurredAt = courierDate(
-    readString(payload, ["date", "Date", "occurred_at", "timestamp", "updated_at"])
+    readString(payload, [
+      "current_timestamp",
+      "currentTimestamp",
+      "date",
+      "Date",
+      "occurred_at",
+      "timestamp",
+      "updated_at",
+      "status_date",
+      "statusDate",
+      "awb_assigned_date",
+    ])
   );
 
-  const status = shipmentStatusFromCourier({ code, label, status: text });
+  const status = shipmentStatusFromCourier({
+    code,
+    label,
+    status: text,
+    activity: events[0]?.activity ?? null,
+  });
 
   // A delivery that carries no journey of its own is a single event: the
   // one it is about.
@@ -300,6 +326,12 @@ function readAwb(payload: unknown): string | null {
  */
 function readEvents(payload: unknown): ShiprocketTrackingEvent[] {
   const raw = readArray(payload, [
+    // The tracking delivery calls its journey `scans`. Each one carries
+    // the courier's code (`status`), the courier's label
+    // (`sr-status-label`), the sentence (`activity`), where it happened
+    // (`location`) and when (`date`).
+    "scans",
+    "Scans",
     "shipment_track",
     "shipmentTrack",
     "tracking_history",

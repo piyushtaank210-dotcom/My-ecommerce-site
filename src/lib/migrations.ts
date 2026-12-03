@@ -257,6 +257,33 @@ export async function applyMigrations(db: Db): Promise<void> {
   add("return_requests", "replacement_delivery_status", "replacement_delivery_status TEXT");
   add("return_requests", "replacement_delivered_at", "replacement_delivered_at TEXT");
 
+  // Whether an event on a request's timeline is for the customer to read.
+  //
+  // Most of them are: the request was approved, the customer was asked
+  // for a photograph, the refund went out. A few are not — a note the
+  // back office writes for itself, about a warehouse remark or a phone
+  // call, which is nobody's business but the shop's.
+  //
+  // The column is added with a default of "shared", so every event that
+  // is already on file stays exactly where it was.
+  add(
+    "return_events",
+    "visibility",
+    "visibility TEXT NOT NULL DEFAULT 'shared'"
+  );
+
+  // The account an enquiry came from, so that a customer who wrote to
+  // the shop can find their own enquiries and the shop's replies.
+  //
+  // An enquiry made without signing in has no account, and is found by
+  // the address on it instead — so the column is added as it is, and
+  // every enquiry already on file stays exactly where it is.
+  add("contact_messages", "user_id", "user_id INTEGER REFERENCES users(id) ON DELETE SET NULL");
+
+  // The enquiry a message is about, so that the customer's copy of a
+  // reply can be found from the enquiry it answers.
+  add("notifications", "enquiry_id", "enquiry_id INTEGER REFERENCES contact_messages(id) ON DELETE CASCADE");
+
   // What is going out in place of the unit that came back. It is not
   // always the same unit — sometimes the option the customer wants is
   // the one that is in stock.
@@ -513,10 +540,14 @@ async function alignRefundStatuses(db: Db): Promise<void> {
     )
     .run();
 
-  // "approved" — the refund was decided on but not raised.
+  // "approved" — the refund was decided on but not raised. Under the
+  // words the shop uses now, a refund that has not been raised is "not
+  // initiated". It must not become "pending", because "pending" means a
+  // refund record exists and is on its way — and the back office would
+  // then refuse to raise the refund that was decided on.
   await db
     .prepare(
-      "UPDATE return_requests SET refund_status = 'pending' WHERE refund_status = 'approved'"
+      "UPDATE return_requests SET refund_status = 'not_initiated' WHERE refund_status = 'approved'"
     )
     .run();
 }

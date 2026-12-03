@@ -299,9 +299,21 @@ export function ReturnAdminActions({
               <textarea
                 name="adminNotes"
                 rows={2}
-                placeholder="Optional notes for customer / internal..."
+                placeholder="A note about this request..."
                 className="input mt-3 resize-y"
               />
+              <label className="mt-2 flex items-start gap-2 text-[12px] text-gray-600">
+                <input
+                  type="checkbox"
+                  name="shareNotesWithCustomer"
+                  className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                />
+                <span>
+                  Show this note to the customer. Leave it unticked and it
+                  stays in the back office, where the shop&apos;s own notes
+                  belong.
+                </span>
+              </label>
               <button
                 type="submit"
                 disabled={isApprovePending || missingMandatory.length > 0}

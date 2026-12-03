@@ -440,6 +440,15 @@ export type ReturnEvent = {
   actor_id: number | null;
   actor_name: string | null;
   note: string | null;
+  /**
+   * Whether the customer may read this event.
+   *
+   * "shared" is for the events that make up the request's story — it
+   * was approved, more evidence was asked for, the refund went out.
+   * "internal" is for a note the back office writes for itself, which is
+   * nobody's business but the shop's.
+   */
+  visibility: "shared" | "internal";
   created_at: string;
 };
 

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import {
   CheckCircle2,
   Package,
@@ -60,10 +60,15 @@ export default async function OrderPage({
   const order = (await getOrder(id));
   if (!order) notFound();
 
-  // A signed-in customer only sees their own orders. Guests can still open
-  // the order they just placed — the id is the only receipt they get.
+  // A signed-in customer only sees their own orders. A visitor who is
+  // not signed in is sent to the sign-in page rather than shown the
+  // order — the order id is a receipt, not a key, and an order carries a
+  // name, an address, a telephone number and a payment reference.
   const viewer = await getCurrentUser();
   if (!maySeeOrder(viewer, order)) {
+    if (!viewer) {
+      redirect(`/login?next=${encodeURIComponent(`/order/${order.id}`)}`);
+    }
     notFound();
   }
 

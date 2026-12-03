@@ -96,7 +96,7 @@ export default async function AdminReturnsPage({
 }: {
   searchParams: Promise<SP>;
 }) {
-  const user = await requirePermission("returns.view");
+  const user = await requirePermission("returns.view", "/admin/returns");
   const sp = await searchParams;
 
   const q = one(sp.q).trim() || undefined;

@@ -50,8 +50,8 @@ export default async function AdminReturnDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  await requirePermission("returns.view");
   const { id } = await params;
+  await requirePermission("returns.view", `/admin/returns/${id}`);
   const ret = (await getReturnRequest(id));
   if (!ret) notFound();
 
@@ -364,6 +364,11 @@ export default async function AdminReturnDetailPage({
                     </span>
                   </div>
                   {ev.note && <p className="mt-0.5 text-[12.5px] text-gray-600">{ev.note}</p>}
+                  {ev.visibility === "internal" && (
+                    <p className="mt-0.5 text-[11px] font-semibold text-amber-700">
+                      Internal — not shown to the customer
+                    </p>
+                  )}
                   <p className="mt-1 text-[11px] text-gray-400">
                     By {ev.actor_name ? `${ev.actor_name} (${ev.actor_type})` : ev.actor_type}
                   </p>

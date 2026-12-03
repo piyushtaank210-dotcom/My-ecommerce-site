@@ -3,6 +3,7 @@ import { sendEmail } from "./mail";
 import { formatDate } from "./format";
 import { STORE } from "./store-info";
 import { CONTACT_SUBJECT_LABEL, type ContactSubject } from "./contact";
+import { notify } from "./notifications";
 
 /**
  * The shop's replies to its enquiries.
@@ -223,6 +224,48 @@ export async function listRepliesForMessages(
 }
 
 /**
+ * The customer's own copy of the shop's answer.
+ *
+ * It goes on their panel as well as into their inbox, so that an
+ * answer is never lost because a mail failed to go out. The customer
+ * the message belongs to is found from the address the enquiry carries:
+ * an enquiry written without signing in still has one.
+ */
+async function notifyCustomerAboutEnquiryReply(input: {
+  enquiryId: number;
+  name: string;
+  email: string;
+  subject: string;
+  reply: string;
+}): Promise<void> {
+  const db = getDb();
+
+  // The account, when the enquiry came from one or when the address on
+  // it belongs to one.
+  const account = (await db
+    .prepare(
+      `SELECT id FROM users
+        WHERE lower(email) = lower(?)
+        ORDER BY id
+        LIMIT 1`
+    )
+    .get(input.email)) as { id?: number } | undefined;
+
+  await notify({
+    audience: "customer",
+    userId: account?.id ?? null,
+    email: input.email,
+    enquiryId: input.enquiryId,
+    kind: "enquiry_replyed",
+    title: "We have answered your message",
+    body: input.reply,
+    // The reply is the thing that makes this message unique — the same
+    // reply is never recorded twice.
+    dedupeKey: `enquiry-reply:${input.enquiryId}:${input.reply.slice(0, 80)}`,
+  });
+}
+
+/**
  * Writes a reply to a customer and sends it.
  *
  * The reply is written down first, and the email goes out after it —
@@ -416,6 +459,19 @@ export async function sendEnquiryReply(input: {
       )
       .run(input.sentBy ?? null, now, messageId);
   }
+
+  // The customer is told the shop has answered them, and the answer is
+  // kept on their own panel as well as in their inbox. The email is the
+  // copy that reaches them; this is the copy that is there even if the
+  // mail service refuses it, so that an answer is never lost because
+  // a mail failed.
+  await notifyCustomerAboutEnquiryReply({
+    enquiryId: messageId,
+    name: str(enquiry.name),
+    email: to,
+    subject: str(enquiry.subject),
+    reply: body,
+  });
 
   const saved = (await db
     .prepare("SELECT * FROM enquiry_replies WHERE id = ?")
